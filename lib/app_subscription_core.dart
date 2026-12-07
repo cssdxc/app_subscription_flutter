@@ -12,6 +12,7 @@ export 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart'
         SubscriptionReplacementModeAndroid;
 
 export 'src/subscription_access_state.dart';
+export 'src/app_store_introductory_offer.dart';
 export 'src/subscription_action_result.dart';
 export 'src/subscription_catalog.dart';
 export 'src/subscription_coordinator.dart';

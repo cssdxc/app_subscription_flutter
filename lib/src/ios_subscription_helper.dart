@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 
-import 'app_store_trial.dart';
+import 'app_store_introductory_offer.dart';
+import 'app_store_offer_parser.dart';
 import 'subscription_access_state.dart';
 import 'subscription_plan.dart';
 
@@ -20,7 +22,7 @@ enum StoreKitSubscriptionState {
       .firstWhere((state) => state.name == value.trim(), orElse: () => unknown);
 }
 
-/// 提供 App Store 订阅状态关联、权益映射和试用资格判断。
+/// 提供 App Store 订阅状态关联、权益映射和首次优惠资格查询。
 class IosSubscriptionHelper {
   const IosSubscriptionHelper._();
 
@@ -210,29 +212,60 @@ class IosSubscriptionHelper {
     required FlutterInappPurchase iap,
     required List<ProductSubscriptionIOS> products,
   }) async {
-    final groups = <String, SubscriptionTrialEligibility>{};
-    final result = <String, SubscriptionTrialEligibility>{};
+    final trialProducts = products.where(
+      (product) =>
+          product.resolveIntroductoryOffer()?.mode ==
+          AppStoreIntroductoryOfferMode.freeTrial,
+    );
+    final eligibility = await queryIntroductoryOfferEligibility(
+      iap: iap,
+      products: trialProducts,
+    );
+    return Map.unmodifiable({
+      for (final product in products)
+        product.id: switch (eligibility[product.id]) {
+          AppStoreIntroductoryOfferEligibility.eligible =>
+            SubscriptionTrialEligibility.eligible,
+          AppStoreIntroductoryOfferEligibility.unknown =>
+            SubscriptionTrialEligibility.unknown,
+          _ => SubscriptionTrialEligibility.ineligible,
+        },
+    });
+  }
+
+  /// 逐订阅组查询 Apple 所有首次优惠资格，同组去重。
+  static Future<Map<String, AppStoreIntroductoryOfferEligibility>>
+  queryIntroductoryOfferEligibility({
+    required FlutterInappPurchase iap,
+    required Iterable<ProductSubscriptionIOS> products,
+  }) async {
+    final groups = <String, AppStoreIntroductoryOfferEligibility>{};
+    final result = <String, AppStoreIntroductoryOfferEligibility>{};
     for (final product in products) {
-      if (!product.hasIntroductoryFreeTrial) {
-        result[product.id] = SubscriptionTrialEligibility.ineligible;
-        continue;
-      }
+      if (product.resolveIntroductoryOffer() == null) continue;
       final group = product.subscriptionGroupIdIOS?.trim() ?? '';
       if (group.isEmpty) {
-        result[product.id] = SubscriptionTrialEligibility.unknown;
+        result[product.id] = AppStoreIntroductoryOfferEligibility.unknown;
         continue;
       }
-      if (!groups.containsKey(group)) {
-        try {
-          groups[group] = await iap.isEligibleForIntroOfferIOS(group)
-              ? SubscriptionTrialEligibility.eligible
-              : SubscriptionTrialEligibility.ineligible;
-        } catch (_) {
-          groups[group] = SubscriptionTrialEligibility.unknown;
-        }
-      }
+      groups[group] ??= await _queryGroupIntroductoryEligibility(iap, group);
       result[product.id] = groups[group]!;
     }
     return Map.unmodifiable(result);
+  }
+
+  static Future<AppStoreIntroductoryOfferEligibility>
+  _queryGroupIntroductoryEligibility(
+    FlutterInappPurchase iap,
+    String group,
+  ) async {
+    try {
+      return await iap.isEligibleForIntroOfferIOS(group)
+          ? AppStoreIntroductoryOfferEligibility.eligible
+          : AppStoreIntroductoryOfferEligibility.ineligible;
+    } on PurchaseError catch (error) {
+      debugPrint('[app_subscription_core] Apple 首次优惠资格查询失败: ${error.code}');
+      return AppStoreIntroductoryOfferEligibility.unknown;
+    }
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 
 import 'subscription_access_state.dart';
+import 'app_store_introductory_offer.dart';
 import 'subscription_snapshot.dart';
 import 'subscription_failure.dart';
 import 'subscription_plan.dart';
@@ -9,7 +10,8 @@ import 'subscription_transaction.dart';
 import 'ios_subscription_helper.dart';
 
 /// 负责 App Store 购买、验证和权益映射。
-class AppStoreSubscriptionAdapter implements SubscriptionStoreAdapter {
+class AppStoreSubscriptionAdapter
+    implements SubscriptionStoreAdapter, AppStoreIntroductoryOfferQuery {
   /// 创建 App Store 订阅适配器。
   const AppStoreSubscriptionAdapter({this.subscriptionStatusQuery});
 
@@ -21,6 +23,16 @@ class AppStoreSubscriptionAdapter implements SubscriptionStoreAdapter {
     required FlutterInappPurchase iap,
     required List<ProductSubscription> products,
   }) => IosSubscriptionHelper.queryTrialEligibility(
+    iap: iap,
+    products: products.whereType<ProductSubscriptionIOS>().toList(),
+  );
+
+  @override
+  Future<Map<String, AppStoreIntroductoryOfferEligibility>>
+  queryIntroductoryOfferEligibility({
+    required FlutterInappPurchase iap,
+    required List<ProductSubscription> products,
+  }) => IosSubscriptionHelper.queryIntroductoryOfferEligibility(
     iap: iap,
     products: products.whereType<ProductSubscriptionIOS>().toList(),
   );

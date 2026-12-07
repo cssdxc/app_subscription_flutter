@@ -1,6 +1,7 @@
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 
-import 'app_store_trial.dart';
+import 'app_store_offer_parser.dart';
+import 'app_store_introductory_offer.dart';
 import 'subscription_failure.dart';
 import 'subscription_plan.dart';
 import 'subscription_price.dart';
@@ -16,6 +17,7 @@ class SubscriptionCatalog {
     required List<ProductSubscription> products,
     SubscriptionTrialEligibility appStoreTrialEligibility =
         SubscriptionTrialEligibility.unknown,
+    AppStoreIntroductoryOfferEligibility? appStoreIntroductoryOfferEligibility,
   }) {
     final productId = plan.productIdFor(store);
     final product = productId == null ? null : findProduct(products, productId);
@@ -29,8 +31,23 @@ class SubscriptionCatalog {
       );
     }
     if (store == IapStore.Apple && product is ProductSubscriptionIOS) {
-      final hasTrial = product.hasIntroductoryFreeTrial;
+      final intro = product.resolveIntroductoryOffer(
+        eligibility: appStoreIntroductoryOfferEligibility,
+        freeTrialEligibility: switch (appStoreTrialEligibility) {
+          SubscriptionTrialEligibility.unknown =>
+            AppStoreIntroductoryOfferEligibility.unknown,
+          SubscriptionTrialEligibility.eligible =>
+            AppStoreIntroductoryOfferEligibility.eligible,
+          SubscriptionTrialEligibility.ineligible =>
+            AppStoreIntroductoryOfferEligibility.ineligible,
+        },
+      );
+      final hasTrial = intro?.mode == AppStoreIntroductoryOfferMode.freeTrial;
       final amount = product.price;
+      final billingPeriod = appStorePeriod(
+        product.subscriptionPeriodUnitIOS,
+        product.subscriptionPeriodNumberIOS,
+      );
       return SubscriptionPlanDetails(
         plan: plan,
         store: store,
@@ -49,17 +66,18 @@ class SubscriptionCatalog {
                 amount: amount,
                 currencyCode: product.currency,
                 displayPrice: product.displayPrice,
-                period: _appStorePeriod(product),
+                period: billingPeriod,
               ),
-        trialEligibility: hasTrial
-            ? appStoreTrialEligibility
-            : SubscriptionTrialEligibility.ineligible,
-        trialPeriod: hasTrial
-            ? _appStoreTrialPeriod(
-                product,
-                product.introductoryFreeTrialOffers.toList(),
-              )
-            : null,
+        billingPeriod: billingPeriod,
+        trialEligibility: switch (hasTrial ? intro?.eligibility : null) {
+          AppStoreIntroductoryOfferEligibility.eligible =>
+            SubscriptionTrialEligibility.eligible,
+          AppStoreIntroductoryOfferEligibility.unknown =>
+            SubscriptionTrialEligibility.unknown,
+          _ => SubscriptionTrialEligibility.ineligible,
+        },
+        trialPeriod: hasTrial ? intro?.totalPeriod : null,
+        appStoreIntroductoryOffer: intro,
       );
     }
     if (store == IapStore.Google && product is ProductSubscriptionAndroid) {
@@ -177,53 +195,6 @@ class SubscriptionCatalog {
       store: store,
       failureCode: SubscriptionFailureCode.invalidProductPlatform,
     );
-  }
-
-  SubscriptionPeriod? _appStoreTrialPeriod(
-    ProductSubscriptionIOS product,
-    List<SubscriptionOffer> offers,
-  ) {
-    if (offers.length == 1) {
-      final offer = offers.single;
-      final period = offer.period;
-      final count = offer.periodCount ?? offer.numberOfPeriodsIOS;
-      if (period != null &&
-          period.value > 0 &&
-          period.unit != SubscriptionPeriodUnit.Unknown &&
-          count != null &&
-          count > 0) {
-        return SubscriptionPeriod(
-          unit: period.unit,
-          value: period.value * count,
-        );
-      }
-    }
-    // OpenIAP Apple 4.0.3 已将此字段转换为归一化单位下的总周期数。
-    final count = int.tryParse(
-      product.introductoryPriceNumberOfPeriodsIOS ?? '',
-    );
-    final unit = _appStoreUnit(product.introductoryPriceSubscriptionPeriodIOS);
-    return count == null || count <= 0 || unit == SubscriptionPeriodUnit.Unknown
-        ? null
-        : SubscriptionPeriod(unit: unit, value: count);
-  }
-
-  SubscriptionPeriodUnit _appStoreUnit(SubscriptionPeriodIOS? unit) =>
-      switch (unit) {
-        SubscriptionPeriodIOS.Day => SubscriptionPeriodUnit.Day,
-        SubscriptionPeriodIOS.Week => SubscriptionPeriodUnit.Week,
-        SubscriptionPeriodIOS.Month => SubscriptionPeriodUnit.Month,
-        SubscriptionPeriodIOS.Year => SubscriptionPeriodUnit.Year,
-        _ => SubscriptionPeriodUnit.Unknown,
-      };
-
-  SubscriptionPeriod? _appStorePeriod(ProductSubscriptionIOS product) {
-    final count = int.tryParse(product.subscriptionPeriodNumberIOS ?? '');
-    if (count == null || count <= 0) return null;
-    final unit = _appStoreUnit(product.subscriptionPeriodUnitIOS);
-    return unit == SubscriptionPeriodUnit.Unknown
-        ? null
-        : SubscriptionPeriod(unit: unit, value: count);
   }
 
   /// 从已加载商品中查找指定商品。

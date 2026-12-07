@@ -1,5 +1,6 @@
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 
+import 'app_store_introductory_offer.dart';
 import 'subscription_snapshot.dart';
 import 'subscription_transaction.dart';
 import 'subscription_failure.dart';
@@ -84,6 +85,16 @@ abstract interface class SubscriptionStoreAdapter {
 
   /// 将平台购买对象转换为统一交易回传载荷。
   SubscriptionTransactionPayload transactionPayload(Purchase purchase);
+}
+
+/// App Store 适配器可实现此能力，为商品快照提供首次优惠资格。
+abstract interface class AppStoreIntroductoryOfferQuery {
+  /// Apple 按订阅组查询首次优惠资格，包含免费和付费优惠。
+  Future<Map<String, AppStoreIntroductoryOfferEligibility>>
+  queryIntroductoryOfferEligibility({
+    required FlutterInappPurchase iap,
+    required List<ProductSubscription> products,
+  });
 }
 
 /// Google Play 官方商品替换参数；不表示业务档位或 Apple 等级。

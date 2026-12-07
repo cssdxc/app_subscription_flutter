@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_store_introductory_offer.dart';
 import 'app_store_subscription_adapter.dart';
 import 'google_play_subscription_adapter.dart';
 import 'subscription_access_state.dart';
@@ -18,6 +19,11 @@ import 'subscription_operation_state.dart';
 import 'subscription_plan.dart';
 import 'subscription_store_adapter.dart';
 import 'subscription_transaction_processor.dart';
+
+typedef _OfferEligibility = ({
+  Map<String, AppStoreIntroductoryOfferEligibility> introductory,
+  Map<String, SubscriptionTrialEligibility> legacyTrial,
+});
 
 /// 编排商品加载、购买、恢复、验证、权益缓存和前台刷新。
 class SubscriptionCoordinator with WidgetsBindingObserver {
@@ -85,7 +91,10 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
   final SubscriptionOperationTracker _activity = SubscriptionOperationTracker();
   ValueListenable<SubscriptionOperationState> get activity => _activity;
 
-  Map<String, SubscriptionTrialEligibility> _trialEligibility = const {};
+  _OfferEligibility _offerEligibility = (
+    introductory: const {},
+    legacyTrial: const {},
+  );
 
   IapStore get store => !isSupported
       ? IapStore.Unknown
@@ -130,8 +139,10 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
       store: store,
       products: _products.value,
       appStoreTrialEligibility:
-          _trialEligibility[plan.appStoreProductId] ??
+          _offerEligibility.legacyTrial[plan.appStoreProductId] ??
           SubscriptionTrialEligibility.unknown,
+      appStoreIntroductoryOfferEligibility:
+          _offerEligibility.introductory[plan.appStoreProductId],
     );
   }
 
@@ -153,7 +164,7 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
     const [],
   );
 
-  /// 商品与试用资格查询完成后一起发布；刷新期间保留上一份完整快照。
+  /// 商品与优惠资格查询完成后一起发布，刷新期间保留上一份完整快照。
   ValueListenable<List<SubscriptionPlanDetails>> get plans => _plans;
 
   void _publishPlans() {
@@ -254,9 +265,9 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
             // 等待旧商品的资格查询结束，新商品和资格准备完成后再一起发布。
             await _trialFuture;
             if (_isDisposed) return;
-            final eligibility = await _queryTrialEligibility(products);
+            final eligibility = await _queryOfferEligibility(products);
             if (_isDisposed) return;
-            _trialEligibility = eligibility;
+            _offerEligibility = eligibility;
             _products.value = List.unmodifiable(products);
             _publishPlans();
           })
@@ -612,7 +623,7 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
     return current ?? purchase;
   }
 
-  /// 根据商店商品与账户状态刷新免费试用资格。
+  /// 根据商店商品与账户状态刷新首次优惠及免费试用资格。
   Future<void> refreshTrialEligibility() {
     if (_isDisposed || !isConfigured) return Future.value();
     // 商品刷新已包含针对新商品的资格查询，避免再查询旧商品。
@@ -627,28 +638,47 @@ class SubscriptionCoordinator with WidgetsBindingObserver {
   }
 
   Future<void> _refreshTrialEligibility() async {
-    final eligibility = await _queryTrialEligibility(_products.value);
+    final eligibility = await _queryOfferEligibility(_products.value);
     if (_isDisposed) return;
-    _trialEligibility = eligibility;
+    _offerEligibility = eligibility;
     _publishPlans();
   }
 
-  Future<Map<String, SubscriptionTrialEligibility>> _queryTrialEligibility(
+  Future<_OfferEligibility> _queryOfferEligibility(
     List<ProductSubscription> products,
-  ) =>
-      _activity.track(SubscriptionOperation.checkingTrialEligibility, () async {
-        try {
-          return Map.unmodifiable(
-            await _storeAdapter.queryTrialEligibility(
-              iap: _iap,
-              products: products,
-            ),
+  ) => _activity.track(
+    SubscriptionOperation.checkingTrialEligibility,
+    () async {
+      try {
+        final adapter = _storeAdapter;
+        if (adapter is AppStoreIntroductoryOfferQuery) {
+          final query = adapter as AppStoreIntroductoryOfferQuery;
+          return (
+            introductory:
+                Map<String, AppStoreIntroductoryOfferEligibility>.unmodifiable(
+                  await query.queryIntroductoryOfferEligibility(
+                    iap: _iap,
+                    products: products,
+                  ),
+                ),
+            legacyTrial: const <String, SubscriptionTrialEligibility>{},
           );
-        } catch (e) {
-          _log('检查订阅历史失败: $e');
-          return const {};
         }
-      });
+        return (
+          introductory: const <String, AppStoreIntroductoryOfferEligibility>{},
+          legacyTrial: Map<String, SubscriptionTrialEligibility>.unmodifiable(
+            await adapter.queryTrialEligibility(iap: _iap, products: products),
+          ),
+        );
+      } catch (e) {
+        _log('检查订阅优惠资格失败: $e');
+        return (
+          introductory: const <String, AppStoreIntroductoryOfferEligibility>{},
+          legacyTrial: const <String, SubscriptionTrialEligibility>{},
+        );
+      }
+    },
+  );
 
   /// 按配置套餐选择已加载的商品和优惠，缺少商品时先查询，再等待商店事件。
   Future<SubscriptionActionResult> purchasePlan(

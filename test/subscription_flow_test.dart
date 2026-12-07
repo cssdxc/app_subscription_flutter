@@ -19,6 +19,7 @@ ProductSubscriptionIOS _appleProduct({
   PaymentModeIOS paymentMode = PaymentModeIOS.FreeTrial,
   List<SubscriptionOffer>? offers,
   double price = 12,
+  SubscriptionPeriodIOS? billingUnit,
 }) => ProductSubscriptionIOS(
   id: id,
   currency: 'USD',
@@ -28,6 +29,8 @@ ProductSubscriptionIOS _appleProduct({
   displayPrice: '\$${price.toStringAsFixed(2)}',
   price: price,
   introductoryPricePaymentModeIOS: paymentMode,
+  subscriptionPeriodUnitIOS: billingUnit,
+  subscriptionPeriodNumberIOS: billingUnit == null ? null : '1',
   subscriptionOffers: offers,
   subscriptionGroupIdIOS: group,
   isFamilyShareableIOS: false,
@@ -982,6 +985,12 @@ void main() {
       );
       expect(details.trialEligibility, expected);
       expect(details.hasFreeTrial, item.eligible);
+      if (item.product.id == 'discount') {
+        expect(
+          details.appStoreIntroductoryOffer?.eligibility,
+          AppStoreIntroductoryOfferEligibility.unknown,
+        );
+      }
     }
   });
 
@@ -1016,5 +1025,89 @@ void main() {
     for (final id in ['d', 'e', 'f']) {
       expect(result[id], SubscriptionTrialEligibility.unknown);
     }
+  });
+
+  test('Apple 付费首次优惠与同组试用共用查询并随快照刷新', () async {
+    const yearly = SubscriptionPlan(appStoreProductId: 'yearly');
+    const other = SubscriptionPlan(appStoreProductId: 'other');
+    const paidOffer = SubscriptionOffer(
+      id: '',
+      displayPrice: r'$2.99',
+      price: 2.99,
+      type: DiscountOfferType.Introductory,
+      paymentMode: PaymentMode.PayUpFront,
+      period: SubscriptionPeriod(unit: SubscriptionPeriodUnit.Month, value: 1),
+      periodCount: 1,
+    );
+    final queriedGroups = <String>[];
+    var eligible = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+          switch (call.method) {
+            case 'initConnection':
+            case 'endConnection':
+              return true;
+            case 'fetchProducts':
+              return [
+                _appleProduct().toJson(),
+                for (final (id, group) in [
+                  ('yearly', 'group'),
+                  ('other', 'paid-only-group'),
+                ])
+                  _appleProduct(
+                    id: id,
+                    group: group,
+                    paymentMode: PaymentModeIOS.PayUpFront,
+                    offers: [paidOffer],
+                    price: 59.99,
+                    billingUnit: SubscriptionPeriodIOS.Year,
+                  ).toJson(),
+              ];
+            case 'isEligibleForIntroOfferIOS':
+              final group = (call.arguments as Map)['productId'] as String;
+              queriedGroups.add(group);
+              if (!eligible && group == 'paid-only-group') {
+                throw PlatformException(code: ErrorCode.ServiceError.value);
+              }
+              return eligible;
+          }
+          return null;
+        });
+
+    final coordinator = await _create(plans: [_applePlan, yearly, other]);
+    await coordinator.init();
+    final annual = coordinator.planDetails(yearly);
+    expect(queriedGroups, ['group', 'paid-only-group']);
+    expect(coordinator.plans.value.first.hasFreeTrial, isTrue);
+    expect(annual.hasFreeTrial, isFalse);
+    expect(annual.trialPeriod, isNull);
+    expect(annual.price?.amount, 59.99);
+    expect(annual.billingPeriod?.unit, SubscriptionPeriodUnit.Year);
+    expect(annual.billingPeriod?.value, 1);
+    expect(annual.appStoreIntroductoryOffer?.price?.displayPrice, r'$2.99');
+    expect(annual.appStoreIntroductoryOffer?.totalPeriod?.value, 1);
+    expect(
+      annual.appStoreIntroductoryOffer?.eligibility,
+      AppStoreIntroductoryOfferEligibility.eligible,
+    );
+    expect(
+      coordinator.planDetails(other).appStoreIntroductoryOffer?.eligibility,
+      AppStoreIntroductoryOfferEligibility.eligible,
+    );
+
+    eligible = false;
+    queriedGroups.clear();
+    await coordinator.refreshTrialEligibility();
+    final [weekly, renewedAnnual, paidOnly] = coordinator.plans.value;
+    expect(queriedGroups, ['group', 'paid-only-group']);
+    expect(weekly.hasFreeTrial, isFalse);
+    expect(
+      renewedAnnual.appStoreIntroductoryOffer?.eligibility,
+      AppStoreIntroductoryOfferEligibility.ineligible,
+    );
+    expect(
+      paidOnly.appStoreIntroductoryOffer?.eligibility,
+      AppStoreIntroductoryOfferEligibility.unknown,
+    );
   });
 }

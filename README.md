@@ -109,14 +109,14 @@ user choice billing 修复；本项目主要受商店选择规则影响。
 接入方配置套餐并直接持有协调器。包内不包含产品专属的 SKU、套餐业务枚举、
 文案、路由、埋点、提醒策略或 UI 组件。
 
-当前版本为 `2.0.6`，使用固定 Git 标签接入：
+版本 `2.1.0` 使用固定 Git 标签接入：
 
 ```yaml
 dependencies:
   app_subscription_core:
     git:
       url: https://github.com/cssdxc/app_subscription_flutter.git
-      ref: 2.0.6
+      ref: 2.1.0
 ```
 
 发版时递增 `pubspec.yaml` 的 `version`（`X.Y.Z`）、更新版本记录后推送到 `main`。
@@ -213,13 +213,15 @@ final canBuy = yearly.canPurchase;
 final trialEligibility = yearly.trialEligibility;
 final trialPeriod = yearly.trialPeriod;
 final trialDays = yearly.trialDays;
+final introductoryOffer = yearly.appStoreIntroductoryOffer;
+final introPrice = introductoryOffer?.price?.displayPrice;
 ```
 
 界面直接监听 `coordinator.plans`（`ValueListenable<List<SubscriptionPlanDetails>>`），
 商品、价格和资格变化会发布新快照。`planDetails` 也可在商品未加载时同步读取配置兜底。
 宿主无须再转发通知器。
-商品刷新时保留上一份完整数据，待新商品及试用资格查询完成后一起发布，
-不先发布临时的“资格未知”。实际查询失败仍更新为未知，不继续承诺试用。
+商品刷新时保留上一份完整数据，待新商品及优惠资格查询完成后一起发布。
+资格查询失败或缺少订阅组标识时，相关资格为 `unknown`。
 
 价格规则：
 
@@ -236,13 +238,18 @@ final trialDays = yearly.trialDays;
 - 除数必须由宿主明确给出。年价除以 52 是展示约定，不是按每周扣款，也不能据此计算到期时间。
   没有真实数值价格时 `price == null`，不计算兜底字符串的平均价。
 
-试用规则：
+Apple 首次优惠和两平台试用规则：
 
+- `appStoreIntroductoryOffer` 提供优惠计费方式、账户资格、商店格式化优惠价、单期周期与总时长。
+  宿主可在 `eligibility == AppStoreIntroductoryOfferEligibility.eligible` 时展示优惠，
+  并使用 `details.price` 或 `details.storeDisplayPrice` 展示正常续费价，
+  通过 `details.billingPeriod` 读取正常计费周期。Apple 同组只查询一次，
+  免费和付费优惠共用该结果，最终以 StoreKit 结算为准。
+- 已实现 `SubscriptionStoreAdapter` 的适配器可增量实现 `AppStoreIntroductoryOfferQuery`。
+  原有 `queryTrialEligibility` 仍支持自定义适配器的免费试用资格。
 - `SubscriptionTrialEligibility` 区分 `unknown/eligible/ineligible`。
   `hasFreeTrial` 仅在明确 `eligible` 时为真。
-- Apple 必须存在免费 introductory offer，再按订阅组调用
-  `isEligibleForIntroOfferIOS`。所有订阅组分别查询，同组去重；缺少组信息或查询失败保持未知。
-  不通过“没有当前购买”推断“没有使用过试用”。
+- Apple 的免费试用资格由免费首次优惠的组资格派生。
 - Google 按**已选 offer**中的免费有限计费阶段判断，不聚合其他套餐的优惠。
   `eligible` 表示本次商品查询返回的所选优惠包含免费阶段；开发者自行定义的额外资格规则
   由宿主在选择套餐前执行，最终能否成交仍由商店决定。

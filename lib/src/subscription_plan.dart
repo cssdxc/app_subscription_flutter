@@ -1,5 +1,6 @@
 import 'package:flutter_inapp_purchase/flutter_inapp_purchase.dart';
 
+import 'app_store_introductory_offer.dart';
 import 'subscription_failure.dart';
 import 'subscription_price.dart';
 
@@ -61,7 +62,9 @@ class SubscriptionPlanDetails {
     this.failureCode,
     this.trialEligibility = SubscriptionTrialEligibility.unknown,
     this.trialPeriod,
-  });
+    this.appStoreIntroductoryOffer,
+    SubscriptionPeriod? billingPeriod,
+  }) : _billingPeriod = billingPeriod;
 
   final SubscriptionPlan plan;
   final IapStore store;
@@ -78,6 +81,14 @@ class SubscriptionPlanDetails {
 
   /// 商店明确返回的免费试用周期；月、年不能当作固定天数。
   final SubscriptionPeriod? trialPeriod;
+
+  /// Apple 首次订阅优惠及账户资格，包含免费试用和付费优惠。
+  final AppStoreIntroductoryOffer? appStoreIntroductoryOffer;
+
+  final SubscriptionPeriod? _billingPeriod;
+
+  /// 正常计费周期，商店缺少数值价格时仍可独立提供。
+  SubscriptionPeriod? get billingPeriod => _billingPeriod ?? price?.period;
 
   String? get productId => plan.productIdFor(store);
   String get displayPrice =>
